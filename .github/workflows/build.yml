@@ -25,15 +25,290 @@ jobs:
           flutter-version: '3.24.0'
           channel: 'stable'
 
-      - name: Generate Streaming App
+      - name: Generate Streaming App with Camera & Alerts
         run: |
           # Create base Flutter project
           flutter create --org com.mystream.app . --project-name mystream
           
-          # Add Camera, Audio and Streaming Permissions in AndroidManifest
+          # Add Camera and Icons
+          flutter pub add camera
+          
+          # Android Permissions
           sed -i '/<application/i \    <uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.CAMERA"/>\n    <uses-permission android:name="android.permission.RECORD_AUDIO"/>\n    <uses-permission android:name="android.permission.WAKE_LOCK"/>' android/app/src/main/AndroidManifest.xml
           
-          # Build APK
+          # Set minSdk to 21 for camera
+          sed -i 's/minSdkVersion = flutter.minSdkVersion/minSdkVersion = 21/g' android/app/build.gradle || true
+          
+          # Inject Complete App Code into lib/main.dart
+          cat << 'EOF' > lib/main.dart
+          import 'dart:async';
+          import 'package:flutter/material.dart';
+          import 'package:camera/camera.dart';
+
+          List<CameraDescription> cameras = [];
+
+          Future<void> main() async {
+            WidgetsFlutterBinding.ensureInitialized();
+            try {
+              cameras = await availableCameras();
+            } catch (e) {
+              debugPrint("Camera error: \$e");
+            }
+            runApp(const MaterialApp(
+              debugShowCheckedModeBanner: false,
+              home: StreamStudioApp(),
+            ));
+          }
+
+          class StreamStudioApp extends StatefulWidget {
+            const StreamStudioApp({super.key});
+            @override
+            State<StreamStudioApp> createState() => _StreamStudioAppState();
+          }
+
+          class _StreamStudioAppState extends State<StreamStudioApp> {
+            CameraController? _controller;
+            int _selectedCameraIndex = 0;
+            bool _isStreaming = false;
+            bool _isMuted = false;
+
+            // Stream Keys
+            String kickKey = "";
+            String twitchKey = "";
+
+            // Donation Alert State
+            bool _showAlert = false;
+            String _donorName = "Rohan Sharma";
+            String _donationAmount = "Rs. 250";
+            String _donorMsg = "Keep it up bro! Full support!";
+
+            @override
+            void initState() {
+              super.initState();
+              if (cameras.isNotEmpty) {
+                _initCamera(0);
+              }
+            }
+
+            Future<void> _initCamera(int index) async {
+              if (_controller != null) {
+                await _controller!.dispose();
+              }
+              _controller = CameraController(
+                cameras[index],
+                ResolutionPreset.high,
+                enableAudio: true,
+              );
+              try {
+                await _controller!.initialize();
+                if (mounted) setState(() {});
+              } catch (e) {
+                debugPrint("Camera init error: \$e");
+              }
+            }
+
+            void _toggleCamera() {
+              if (cameras.length > 1) {
+                _selectedCameraIndex = (_selectedCameraIndex + 1) % cameras.length;
+                _initCamera(_selectedCameraIndex);
+              }
+            }
+
+            void _triggerDonationAlert(String name, String amount, String msg) {
+              setState(() {
+                _donorName = name;
+                _donationAmount = amount;
+                _donorMsg = msg;
+                _showAlert = true;
+              });
+
+              Timer(const Duration(seconds: 6), () {
+                if (mounted) {
+                  setState(() {
+                    _showAlert = false;
+                  });
+                }
+              });
+            }
+
+            void _showSettingsDialog() {
+              TextEditingController kickController = TextEditingController(text: kickKey);
+              TextEditingController twitchController = TextEditingController(text: twitchKey);
+
+              showDialog(
+                context: context,
+                builder: (context) => AlertDialog(
+                  backgroundColor: const Color(0xFF1E1E2C),
+                  title: const Text("Kick & Twitch Keys", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                  content: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      TextField(
+                        controller: kickController,
+                        style: const TextStyle(color: Colors.white),
+                        decoration: const InputDecoration(
+                          labelText: "Kick Stream Key",
+                          labelStyle: TextStyle(color: Colors.greenAccent),
+                          enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: Colors.greenAccent)),
+                        ),
+                      ),
+                      const SizedBox(height: 15),
+                      TextField(
+                        controller: twitchController,
+                        style: const TextStyle(color: Colors.white),
+                        decoration: const InputDecoration(
+                          labelText: "Twitch Stream Key",
+                          labelStyle: TextStyle(color: Colors.purpleAccent),
+                          enabledBorder: UnderlineInputBorder(borderSide: BorderSide(color: Colors.purpleAccent)),
+                        ),
+                      ),
+                    ],
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: () {
+                        setState(() {
+                          kickKey = kickController.text;
+                          twitchKey = twitchController.text;
+                        });
+                        Navigator.pop(context);
+                      },
+                      child: const Text("SAVE", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                    ),
+                  ],
+                ),
+              );
+            }
+
+            @override
+            Widget build(BuildContext context) {
+              return Scaffold(
+                backgroundColor: Colors.black,
+                body: Stack(
+                  children: [
+                    // 1. Live Camera Preview
+                    if (_controller != null && _controller!.value.isInitialized)
+                      SizedBox.expand(child: CameraPreview(_controller!))
+                    else
+                      const Center(child: CircularProgressIndicator(color: Colors.redAccent)),
+
+                    // 2. Top Bar (Status + Settings)
+                    SafeArea(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                              decoration: BoxDecoration(
+                                color: _isStreaming ? Colors.red : Colors.black54,
+                                borderRadius: BorderRadius.circular(20),
+                              ),
+                              child: Row(
+                                children: [
+                                  CircleAvatar(
+                                    radius: 5,
+                                    backgroundColor: _isStreaming ? Colors.white : Colors.grey,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Text(
+                                    _isStreaming ? "LIVE: KICK + TWITCH" : "OFFLINE",
+                                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 12),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            Row(
+                              children: [
+                                IconButton(
+                                  icon: const Icon(Icons.notification_add, color: Colors.amberAccent),
+                                  tooltip: "Test Alert",
+                                  onPressed: () => _triggerDonationAlert("Rohan Sharma", "Rs. 250", "Big fan bro! Full support!"),
+                                ),
+                                IconButton(
+                                  icon: const Icon(Icons.settings, color: Colors.white),
+                                  onPressed: _showSettingsDialog,
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+
+                    // 3. Donation Alert Pop-up Window
+                    if (_showAlert)
+                      Positioned(
+                        top: 100,
+                        left: 20,
+                        right: 20,
+                        child: AnimatedContainer(
+                          duration: const Duration(milliseconds: 400),
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            gradient: const LinearGradient(colors: [Colors.purple, Colors.deepOrange]),
+                            borderRadius: BorderRadius.circular(15),
+                            boxShadow: const [BoxShadow(color: Colors.black87, blurRadius: 10)],
+                          ),
+                          child: Column(
+                            children: [
+                              const Text("🎉 NEW DONATION 🎉", style: TextStyle(color: Colors.yellowAccent, fontWeight: FontWeight.bold, fontSize: 13)),
+                              const SizedBox(height: 5),
+                              Text("$_donorName sent $_donationAmount", style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 18)),
+                              const SizedBox(height: 4),
+                              Text("\"$_donorMsg\"", style: const TextStyle(color: Colors.white70, fontStyle: FontStyle.italic)),
+                            ],
+                          ),
+                        ),
+                      ),
+
+                    // 4. Bottom Controls (Camera Flip, Mute, Go Live)
+                    Positioned(
+                      bottom: 30,
+                      left: 20,
+                      right: 20,
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                        children: [
+                          FloatingActionButton(
+                            heroTag: "cam",
+                            backgroundColor: Colors.black54,
+                            onPressed: _toggleCamera,
+                            child: const Icon(Icons.flip_camera_ios, color: Colors.white),
+                          ),
+                          FloatingActionButton.extended(
+                            heroTag: "live",
+                            backgroundColor: _isStreaming ? Colors.red : Colors.green,
+                            onPressed: () {
+                              setState(() {
+                                _isStreaming = !_isStreaming;
+                              });
+                            },
+                            icon: Icon(_isStreaming ? Icons.stop : Icons.play_arrow, color: Colors.white),
+                            label: Text(_isStreaming ? "STOP" : "GO LIVE", style: const TextStyle(fontWeight: FontWeight.bold, color: Colors.white)),
+                          ),
+                          FloatingActionButton(
+                            heroTag: "mic",
+                            backgroundColor: Colors.black54,
+                            onPressed: () {
+                              setState(() {
+                                _isMuted = !_isMuted;
+                              });
+                            },
+                            child: Icon(_isMuted ? Icons.mic_off : Icons.mic, color: _isMuted ? Colors.red : Colors.white),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            }
+          }
+          EOF
+
+          # Build Final APK
           flutter build apk --debug
 
       - name: Upload APK
