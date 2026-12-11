@@ -1,4 +1,4 @@
-name: DaiezMoviez Stream
+name: DaiezMoviez Stream APK
 
 on:
   push:
@@ -30,13 +30,13 @@ jobs:
           # 1. Create base project
           flutter create --org com.mystream.app . --project-name mystream
           
-          # 2. Add dependencies
-          flutter pub add camera
+          # 2. Add stable camera dependencies
+          flutter pub add camera camera_android
           
-          # 3. Add Permissions
+          # 3. Add Android Permissions
           sed -i '/<application/i \    <uses-permission android:name="android.permission.INTERNET"/>\n    <uses-permission android:name="android.permission.CAMERA"/>\n    <uses-permission android:name="android.permission.RECORD_AUDIO"/>\n    <uses-permission android:name="android.permission.WAKE_LOCK"/>' android/app/src/main/AndroidManifest.xml
           
-          # 4. Fix Kotlin version to 2.0.20 and minSdk to 24
+          # 4. Fix Kotlin version and minSdk 24
           python3 -c "
           with open('android/settings.gradle', 'r') as f:
               c = f.read()
@@ -56,7 +56,30 @@ jobs:
               f.write(c)
           "
           
-          # 5. Inject Complete App Code
+          # 5. FIX THE D8 BUG (Force safe errorprone version 2.23.0)
+          python3 -c "
+          with open('android/build.gradle', 'a') as f:
+              f.write('''
+          allprojects {
+              configurations.all {
+                  resolutionStrategy {
+                      force 'com.google.errorprone:error_prone_annotations:2.23.0'
+                  }
+              }
+          }
+          ''')
+
+          with open('android/app/build.gradle', 'a') as f:
+              f.write('''
+          configurations.all {
+              resolutionStrategy {
+                  force 'com.google.errorprone:error_prone_annotations:2.23.0'
+              }
+          }
+          ''')
+          "
+          
+          # 6. Inject Complete App Code
           cat << 'EOF' > lib/main.dart
           import 'dart:async';
           import 'package:flutter/material.dart';
@@ -96,7 +119,7 @@ jobs:
             // Quality & Overlay Customization
             String _selectedQuality = "720p (HD)";
             ResolutionPreset _currentPreset = ResolutionPreset.high;
-            double _overlayScale = 1.0; // 0.8: Small, 1.0: Medium, 1.25: Large
+            double _overlayScale = 1.0; // 0.75: सानो, 1.0: ठिक्क, 1.3: ठूलो
 
             // Donation Alert State
             bool _showAlert = false;
@@ -164,7 +187,7 @@ jobs:
                 builder: (context) => StatefulBuilder(
                   builder: (context, setDialogState) => AlertDialog(
                     backgroundColor: const Color(0xFF1E1E2C),
-                    title: const Text("Stream & Display Settings", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
+                    title: const Text("Display & Stream Settings", style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
                     content: SingleChildScrollView(
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
@@ -188,6 +211,7 @@ jobs:
                           const SizedBox(height: 15),
 
                           const Text("ALERT OVERLAY SIZE", style: TextStyle(color: Colors.cyanAccent, fontSize: 12, fontWeight: FontWeight.bold)),
+                          const SizedBox(height: 5),
                           Row(
                             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                             children: [
@@ -203,8 +227,8 @@ jobs:
                               ),
                               ChoiceChip(
                                 label: const Text("ठूलो"),
-                                selected: tempScale == 1.25,
-                                onSelected: (s) => setDialogState(() => tempScale = 1.25),
+                                selected: tempScale == 1.3,
+                                onSelected: (s) => setDialogState(() => tempScale = 1.3),
                               ),
                             ],
                           ),
@@ -267,13 +291,13 @@ jobs:
                 backgroundColor: Colors.black,
                 body: Stack(
                   children: [
-                    // Camera Preview
+                    // 1. Live Camera Preview
                     if (_controller != null && _controller!.value.isInitialized)
                       SizedBox.expand(child: CameraPreview(_controller!))
                     else
                       const Center(child: CircularProgressIndicator(color: Colors.redAccent)),
 
-                    // Top Bar
+                    // 2. Top Bar (Status + Settings)
                     SafeArea(
                       child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
@@ -318,7 +342,7 @@ jobs:
                       ),
                     ),
 
-                    // Customizable Donation Alert
+                    // 3. Customizable Donation Alert (सानो, ठिक्क, ठूलो बनाउन मिल्ने)
                     if (_showAlert)
                       Positioned(
                         top: 100,
@@ -348,7 +372,7 @@ jobs:
                         ),
                       ),
 
-                    // Controls
+                    // 4. Bottom Controls (Camera Flip, Go Live, Mic)
                     Positioned(
                       bottom: 30,
                       left: 20,
@@ -393,7 +417,7 @@ jobs:
           }
           EOF
 
-          # 6. Build Final APK
+          # 7. Build Final APK
           flutter build apk --debug
 
       - name: Upload APK
